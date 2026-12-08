@@ -18,7 +18,7 @@ public class MainActivity extends Activity {
     static final int INK=0xfff9f4ff, MUTED=0xffb8a9d9, GOLD=0xffffd67c, VIOLET=0xff9d79ff, TEAL=0xff70ead0;
     android.content.SharedPreferences prefs;
     LinearLayout root, boardPane, wheelPane;
-    TextView coinsText, status, selectedText, progressText;
+    TextView coinsText, status, selectedText, progressText, bonusButton;
     Grid grid; Wheel wheel;
     Level level;
     int total=0, current=1, coins=100;
@@ -103,12 +103,12 @@ public class MainActivity extends Activity {
         if(playing&&level!=null)save();playing=false;loading=true;final int token=++loadToken;
         shell();header("Loading puzzle",this::home);add(root,label("Preparing the letter wheel…",19,MUTED),120);
         new Thread(()->{try{Level loaded=readLevel(id);runOnUiThread(()->{if(token!=loadToken||isFinishing())return;loading=false;level=loaded;current=id;daily=isDaily;playing=true;
-            found=new HashSet<>(prefs.getStringSet(key()+"_found",Collections.emptySet()));bonus=new HashSet<>(prefs.getStringSet(key()+"_bonus",Collections.emptySet()));hints=new HashSet<>(prefs.getStringSet(key()+"_hints",Collections.emptySet()));letters=prefs.getString(key()+"_letters",level.letters);game();});
+            found=new HashSet<>(prefs.getStringSet(key()+"_found",Collections.emptySet()));bonus=new HashSet<>(prefs.getStringSet(key()+"_bonus",Collections.emptySet()));hints=new HashSet<>(prefs.getStringSet(key()+"_hints",Collections.emptySet()));letters=prefs.getString(key()+"_letters",level.letters);game();if(found.size()==level.words.size()&&!prefs.getBoolean(key()+"_reward",false))win();});
         }catch(Exception e){runOnUiThread(()->{if(token!=loadToken||isFinishing())return;loading=false;home();new AlertDialog.Builder(this).setMessage("Could not read this puzzle.").setPositiveButton("OK",null).show();});}}).start();
     }
     void save(){if(level==null)return;prefs.edit().putInt("coins",coins).putStringSet(key()+"_found",new HashSet<>(found)).putStringSet(key()+"_bonus",new HashSet<>(bonus)).putStringSet(key()+"_hints",new HashSet<>(hints)).putString(key()+"_letters",letters).apply();}
     void game(){shell();header(daily?"Daily challenge":"Level "+current,this::pause);
-        progressText=label("",15,MUTED);add(root,progressText,30);
+        progressText=label("",15,MUTED);progressText.setOnClickListener(v->wordBook());add(root,progressText,30);
         boolean wide=getResources().getConfiguration().orientation==Configuration.ORIENTATION_LANDSCAPE;
         LinearLayout play=wide?row():column();play.setGravity(Gravity.CENTER);
         boardPane=column();wheelPane=column();
@@ -118,31 +118,33 @@ public class MainActivity extends Activity {
         selectedText=bold("CONNECT LETTERS",19,GOLD);add(wheelPane,selectedText,37);
         wheel=new Wheel();wheelPane.addView(wheel,new LinearLayout.LayoutParams(-1,dp(wide?242:286)));
         LinearLayout r=row();shareRow(r,button("Shuffle",false,this::shuffle));shareRow(r,button("Hint ◈ 15",true,this::hint));add(wheelPane,r,60);
-        LinearLayout r2=row();shareRow(r2,button("Bonus "+bonus.size(),false,this::bonusDialog));shareRow(r2,button("Pause",false,this::pause));add(wheelPane,r2,60);
+        LinearLayout r2=row();bonusButton=button("Bonus "+bonus.size(),false,this::bonusDialog);shareRow(r2,bonusButton);shareRow(r2,button("Pause",false,this::pause));add(wheelPane,r2,60);
         add(root,play,-2);refresh();
         if(found.size()==level.words.size())status.setText("Puzzle completed • use Next to continue");
         if(found.size()==level.words.size())add(root,button(daily||current==total?"Home":"Next level",true,this::next),56);
     }
-    void refresh(){if(coinsText!=null)coinsText.setText("◈ "+coins);if(progressText!=null)progressText.setText(found.size()+" / "+level.words.size()+" WORDS  •  "+Math.round(100f*found.size()/level.words.size())+"%");if(grid!=null)grid.invalidate();if(wheel!=null)wheel.invalidate();}
+    void refresh(){if(coinsText!=null)coinsText.setText("◈ "+coins);if(progressText!=null)progressText.setText(found.size()+" / "+level.words.size()+" WORDS  •  "+Math.round(100f*found.size()/level.words.size())+"%");if(bonusButton!=null)bonusButton.setText("Bonus "+bonus.size());if(grid!=null)grid.invalidate();if(wheel!=null)wheel.invalidate();}
     Map<String,Character> cells(){Map<String,Character> m=new LinkedHashMap<>();for(Word w:level.words)for(int i=0;i<w.text.length();i++)m.put(w.key(i),w.text.charAt(i));return m;}
     Set<String> revealed(){Set<String> s=new HashSet<>(hints);for(Word w:level.words)if(found.contains(w.text))for(int i=0;i<w.text.length();i++)s.add(w.key(i));return s;}
     void submit(String word){
-        if(!playing||word.length()<3)return;
+        if(!playing)return;if(word.length()<3){if(!word.isEmpty())status.setText("Connect at least 3 letters");return;}
         if(found.size()==level.words.size()){status.setText("Puzzle already completed");return;}
         if(found.contains(word)||bonus.contains(word)){status.setText("Already discovered!");sfx("word_bad");return;}
-        for(Word w:level.words)if(w.text.equals(word)){found.add(word);status.setText("Wonderful!  "+word);sfx("word_ok");save();refresh();
+        for(Word w:level.words)if(w.text.equals(word)){found.add(word);status.setText("Wonderful!  "+word);sfx("word_ok");save();refresh();grid.pop(word);
             if(found.size()==level.words.size())win();return;}
         if(dictionary.contains(word)){bonus.add(word);coins+=2;status.setText("Bonus word! +2 coins");sfx("bonus");save();refresh();return;}
         status.setText(dictionaryReady?"Not a word in this puzzle":"Dictionary still loading; try again");sfx("word_bad");
     }
-    void shuffle(){List<Character> a=new ArrayList<>();for(char c:letters.toCharArray())a.add(c);Collections.shuffle(a,random);StringBuilder s=new StringBuilder();for(char c:a)s.append(c);letters=s.toString();wheel.clear();save();refresh();}
+    void shuffle(){List<Character> a=new ArrayList<>();for(char c:letters.toCharArray())a.add(c);Collections.shuffle(a,random);StringBuilder s=new StringBuilder();for(char c:a)s.append(c);letters=s.toString();wheel.clear();save();refresh();wheel.animate().cancel();wheel.setRotation(-12);wheel.animate().rotation(0).setDuration(260).start();}
     void hint(){if(found.size()==level.words.size())return;if(coins<15){status.setText("You need 15 coins for a hint");return;}Set<String> shown=revealed();for(String k:cells().keySet())if(!shown.contains(k)){hints.add(k);coins-=15;sfx("tile_place");status.setText("A letter has been revealed");save();refresh();return;}status.setText("All letters revealed — connect the words!");}
+    void wordBook(){if(found.isEmpty()){status.setText("Discover a word to unlock its definition");return;}List<String> words=new ArrayList<>(found);Collections.sort(words);new AlertDialog.Builder(this).setTitle("Discovered words").setItems(words.toArray(new String[0]),(d,i)->{String word=words.get(i);new Thread(()->{String definition=definition(word);runOnUiThread(()->{if(!isFinishing())new AlertDialog.Builder(this).setTitle(word).setMessage(definition).setPositiveButton("Close",null).show();});}).start();}).setPositiveButton("Close",null).show();}
+    String definition(String word){try(DataInputStream in=new DataInputStream(new BufferedInputStream(getAssets().open("definitions.wcx")))){if(in.readInt()!=0x57435844)return "Definition unavailable";int index=word.charAt(0)-'A',offset=0,length=0;for(int i=0;i<26;i++){int a=in.readInt(),b=in.readInt();if(i==index){offset=a;length=b;}}int remaining=offset-212;if(remaining<0||length<=0||length>10000000)return "Definition unavailable";while(remaining>0){int n=in.skipBytes(remaining);if(n<=0){if(in.read()==-1)throw new EOFException();n=1;}remaining-=n;}byte[] data=new byte[length];in.readFully(data);try(BufferedReader br=new BufferedReader(new InputStreamReader(new GZIPInputStream(new ByteArrayInputStream(data)),java.nio.charset.StandardCharsets.UTF_8))){String line;while((line=br.readLine())!=null)if(line.startsWith(word+"\t"))return line.substring(word.length()+1);}}catch(Exception ignored){}return "Definition unavailable";}
     void bonusDialog(){List<String> sorted=new ArrayList<>(bonus);Collections.sort(sorted);new AlertDialog.Builder(this).setTitle("Bonus words • "+bonus.size()).setMessage(sorted.isEmpty()?"Find dictionary words outside the crossword to earn 2 coins.":android.text.TextUtils.join("  •  ",sorted)).setPositiveButton("Close",null).show();}
     void win(){boolean first=!prefs.getBoolean(key()+"_reward",false);int reward=first?(daily?50:25):0;if(first){coins+=reward;android.content.SharedPreferences.Editor e=prefs.edit().putBoolean(key()+"_reward",true);if(!daily)e.putInt("unlocked",Math.min(total,Math.max(unlocked(),current+1)));else e.putInt("daily_wins",prefs.getInt("daily_wins",0)+1);e.apply();}save();refresh();sfx("win");
         new AlertDialog.Builder(this).setTitle("✦  Level complete!").setMessage("Every word discovered.\n"+(reward>0?"+"+reward+" coins earned":"Already rewarded")+"\nKeep your word adventure going!").setCancelable(false).setPositiveButton(daily||current==total?"Home":"Next level",(d,w)->next()).setNegativeButton("Home",(d,w)->home()).show();}
     void next(){if(daily||current==total)home();else openLevel(current+1,false);}
     void pause(){if(!playing){home();return;}new AlertDialog.Builder(this).setTitle("Game paused").setItems(new String[]{"Resume","Restart puzzle","Settings","Home"},(d,i)->{if(i==1){new AlertDialog.Builder(this).setMessage("Clear the letters revealed and restart? Coins already spent or earned will not change.").setNegativeButton("Cancel",null).setPositiveButton("Restart",(dd,ii)->{found.clear();hints.clear();letters=level.letters;save();game();}).show();}else if(i==2)settingsDialog();else if(i==3)home();}).show();}
-    void dailyGame(){if(total==0){openLevel(1,true);return;}long days=System.currentTimeMillis()/86400000L;int id=1+(int)Math.floorMod(days, (long)total);openLevel(id,true);}
+    void dailyGame(){if(total==0){openLevel(1,true);return;}long days=System.currentTimeMillis()/86400000L;int id=1+(int)((days%total+total)%total);openLevel(id,true);}
     void levels(){shell();header("Level map",this::home);int page=(unlocked()-1)/30;showLevels(page);}
     void showLevels(int page){shell();header("Level map",this::home);add(root,bold("World "+(page*30/100+1),28,GOLD),58);add(root,label("Complete each puzzle to unlock the next",14,MUTED),38);
         for(int i=0;i<6;i++){LinearLayout r=row();for(int j=0;j<5;j++){int id=page*30+i*5+j+1;if(id>total)break;boolean open=id<=unlocked();boolean done=prefs.getBoolean("level_"+id+"_reward",false);TextView b=button((done?"✓ ":open?"":"🔒 ")+id,open,()->openLevel(id,false));if(!open){b.setEnabled(false);b.setAlpha(.4f);}LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(58),1);lp.setMargins(dp(3),dp(3),dp(3),dp(3));r.addView(b,lp);}add(root,r,64);}
@@ -152,12 +154,12 @@ public class MainActivity extends Activity {
     void settingsDialog(){String[] items={"Background music","Sound effects"};boolean[] values={musicOn,soundOn};new AlertDialog.Builder(this).setTitle("Settings").setMultiChoiceItems(items,values,(d,i,on)->{if(i==0){musicOn=on;syncMusic();}else soundOn=on;prefs.edit().putBoolean("music",musicOn).putBoolean("sound",soundOn).apply();}).setPositiveButton("Done",null).show();}
     @Override public void onBackPressed(){if(playing)pause();else home();}
     class Grid extends View{
-        Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);Grid(){super(MainActivity.this);setContentDescription("Crossword grid");}
+        Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);String popping="";float pulse=0;android.animation.ValueAnimator animation;void pop(String word){if(animation!=null)animation.cancel();popping=word;animation=android.animation.ValueAnimator.ofFloat(0,1);animation.setDuration(430);animation.addUpdateListener(a->{pulse=(float)a.getAnimatedValue();invalidate();});animation.start();}Grid(){super(MainActivity.this);setContentDescription("Crossword grid");}
         @Override protected void onDraw(Canvas c){super.onDraw(c);float size=Math.min(Math.min((getWidth()-dp(16))/(float)level.cols,(getHeight()-dp(12))/(float)level.rows),dp(62));float left=(getWidth()-size*level.cols)/2,top=(getHeight()-size*level.rows)/2;Set<String> shown=revealed();
-            for(Map.Entry<String,Character> e:cells().entrySet()){String[] a=e.getKey().split(":");float x=left+Integer.parseInt(a[1])*size,y=top+Integer.parseInt(a[0])*size,gap=Math.max(2,size*.065f);RectF r=new RectF(x+gap,y+gap,x+size-gap,y+size-gap);boolean yes=shown.contains(e.getKey());float rad=size*.18f;
+            for(Map.Entry<String,Character> e:cells().entrySet()){String[] a=e.getKey().split(":");float x=left+Integer.parseInt(a[1])*size,y=top+Integer.parseInt(a[0])*size,gap=Math.max(2,size*.065f);RectF r=new RectF(x+gap,y+gap,x+size-gap,y+size-gap);boolean yes=shown.contains(e.getKey());float rad=size*.18f;boolean animating=false;for(Word w:level.words)if(w.text.equals(popping))for(int i=0;i<w.text.length();i++)if(w.key(i).equals(e.getKey()))animating=true;c.save();if(animating){float scale=1+.14f*(float)Math.sin(Math.PI*pulse);c.scale(scale,scale,r.centerX(),r.centerY());}
                 p.setShader(null);p.setColor(0xff181033);c.drawRoundRect(new RectF(r.left,r.top+dp(3),r.right,r.bottom+dp(3)),rad,rad,p);
                 p.setShader(new LinearGradient(r.left,r.top,r.right,r.bottom,yes?0xffffe9a8:0xff8064b7,yes?0xffe9a74c:0xff443165,Shader.TileMode.CLAMP));c.drawRoundRect(r,rad,rad,p);p.setShader(null);
-                p.setColor(yes?0xff402849:0xffb3a0de);p.setTextAlign(Paint.Align.CENTER);p.setTypeface(Typeface.create("sans-serif",Typeface.BOLD));p.setTextSize(size*.46f);c.drawText(yes?e.getValue().toString():"·",r.centerX(),r.centerY()-(p.ascent()+p.descent())/2,p);}
+                p.setColor(yes?0xff402849:0xffb3a0de);p.setTextAlign(Paint.Align.CENTER);p.setTypeface(Typeface.create("sans-serif",Typeface.BOLD));p.setTextSize(size*.46f);c.drawText(yes?e.getValue().toString():"·",r.centerX(),r.centerY()-(p.ascent()+p.descent())/2,p);c.restore();}
         }
     }
     class Wheel extends View {
